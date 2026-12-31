@@ -1,43 +1,48 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { isQuestion } from './types.ts'
+import type { Answer, Decision, HookEvent, HookReply, PermissionRequest } from './types.ts'
 
-const clean = text => (typeof text === 'string' ? text.trim().slice(0, 4000) : '')
+type Respond = (reply: HookReply) => void
 
-function decide({ tool, input }, answer) {
-  const comment = clean(answer?.comment)
-  if (answer?.action === 'deny') {
+const clean = (text = '') => text.trim().slice(0, 4000)
+
+function decide(request: PermissionRequest, answer: Answer): Decision | null {
+  const comment = clean(answer.comment)
+  if (answer.action === 'deny') {
     const message = comment
       ? `The user reviewed this request in Telegram and declined it. The user's own reply: ${comment}`
       : 'The user reviewed this request in Telegram and declined it.'
     return { behavior: 'deny', message }
   }
-  if (answer?.action !== 'allow') return null
-  if (tool === 'AskUserQuestion') {
-    const answers = {}
-    for (const { question } of input.questions) {
-      answers[question] = clean(answer.answers?.[question])
+  if (isQuestion(request)) {
+    const answers: Record<string, string> = {}
+    for (const { question } of request.input.questions) {
+      answers[question] = clean(answer.answers[question])
       if (!answers[question]) return null
     }
-    return { behavior: 'allow', updatedInput: { ...input, answers } }
+    return { behavior: 'allow', updatedInput: { ...request.input, answers } }
   }
-  if (tool === 'ExitPlanMode') return { behavior: 'allow', updatedInput: input }
+  if (request.tool === 'ExitPlanMode') return { behavior: 'allow', updatedInput: request.input }
   return { behavior: 'allow' }
 }
 
-const sameCall = (request, event) =>
+const sameCall = (request: PermissionRequest, event: HookEvent) =>
   request.session === event.session_id &&
   request.tool === event.tool_name &&
-  (request.tool === 'AskUserQuestion'
+  (isQuestion(request)
     ? isDeepStrictEqual(request.input.questions, event.tool_input?.questions)
     : isDeepStrictEqual(request.input, event.tool_input))
 
+export type Requests = ReturnType<typeof createRequests>
+
 export function createRequests() {
-  const pending = new Map()
-  const notes = []
+  const pending = new Map<string, { request: PermissionRequest; respond: Respond }>()
+  const notes: { request: PermissionRequest; comment: string }[] = []
 
   return {
-    add(event, respond) {
-      const request = {
+    add(event: HookEvent, respond: Respond) {
+      const request: PermissionRequest = {
         id: randomUUID(),
         session: event.session_id,
         cwd: event.cwd,
@@ -47,8 +52,8 @@ export function createRequests() {
       pending.set(request.id, { request, respond })
       return request
     },
-    drop: id => pending.delete(id),
-    answer(id, answer) {
+    drop: (id: string) => pending.delete(id),
+    answer(id: string, answer: Answer) {
       const entry = pending.get(id)
       if (!entry) return 'gone'
       const decision = decide(entry.request, answer)
@@ -59,7 +64,7 @@ export function createRequests() {
       entry.respond({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } })
       return 'ok'
     },
-    finished(event) {
+    finished(event: HookEvent): HookReply {
       const answeredInTerminal = [...pending.values()].find(({ request }) => sameCall(request, event))
       answeredInTerminal?.respond({})
       const index = notes.findIndex(({ request }) => sameCall(request, event))

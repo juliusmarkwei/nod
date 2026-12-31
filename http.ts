@@ -1,15 +1,19 @@
+import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
+
 const MAX_BODY = 20 * 1024 * 1024
 
 export class HttpError extends Error {
-  constructor(status, message) {
+  status: number
+
+  constructor(status: number, message: string) {
     super(message)
     this.status = status
   }
 }
 
-export async function readJson(req) {
+export async function readJson<T>(req: IncomingMessage): Promise<T> {
   if (!req.headers['content-type']?.startsWith('application/json')) throw new HttpError(415, 'JSON only')
-  const chunks = []
+  const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
@@ -23,17 +27,20 @@ export async function readJson(req) {
   }
 }
 
-export function sendJson(res, status, body, headers = {}) {
+export function sendJson(res: ServerResponse, status: number, body: object, headers: OutgoingHttpHeaders = {}) {
   if (res.destroyed || res.writableEnded) return
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers })
   res.end(JSON.stringify(body))
 }
 
-export const guard = handler => async (req, res) => {
+type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>
+
+export const guard = (handler: Handler): Handler => async (req, res) => {
   try {
     await handler(req, res)
   } catch (error) {
-    if (!(error instanceof HttpError)) console.error(error)
-    sendJson(res, error.status ?? 500, { error: error.status ? error.message : 'Server error' })
+    if (error instanceof HttpError) return sendJson(res, error.status, { error: error.message })
+    console.error(error)
+    sendJson(res, 500, { error: 'Server error' })
   }
 }

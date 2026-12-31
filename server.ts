@@ -1,22 +1,23 @@
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
-import { createBot } from './bot.mjs'
-import { HOOK_PORT } from './config.mjs'
-import { guard, HttpError, readJson, sendJson } from './http.mjs'
-import { createRequests } from './requests.mjs'
-import { openState } from './state.mjs'
-import { createTelegram } from './telegram.mjs'
+import { createBot } from './bot.ts'
+import { HOOK_PORT } from './config.ts'
+import { guard, HttpError, readJson, sendJson } from './http.ts'
+import { report } from './report.ts'
+import { createRequests } from './requests.ts'
+import { openState } from './state.ts'
+import { createTelegram } from './telegram.ts'
+import type { HookEvent } from './types.ts'
 
-export function createNod({ dataDir, telegramBase }) {
+export function createNod({ dataDir, telegramBase }: { dataDir: string; telegramBase?: string }) {
   const state = openState(dataDir)
   const requests = createRequests()
   const bot = createBot({ call: createTelegram(state.read().token, telegramBase), requests, state })
-  const report = error => console.error(error.message)
 
   const server = createServer(guard(async (req, res) => {
     if (!/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host ?? '')) throw new HttpError(403, 'Local only')
     if (req.method !== 'POST') throw new HttpError(405, 'POST only')
-    const body = await readJson(req)
+    const body = await readJson<HookEvent>(req)
     if (req.url === '/permission') {
       if (!bot.isPaired()) return sendJson(res, 200, {})
       const request = requests.add(body, decision => sendJson(res, 200, decision))

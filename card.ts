@@ -1,10 +1,24 @@
 import { basename } from 'node:path'
+import { isQuestion } from './types.ts'
+import type { PermissionRequest, QuestionRequest, ToolRequest } from './types.ts'
+
+export interface Card<R extends PermissionRequest = PermissionRequest> {
+  request: R
+  messageId?: number
+  step: number
+  answers: Record<string, string>
+  picked: Set<number>
+  comment: string
+  outcome: string | null
+}
+
+export const isQuestionCard = (card: Card): card is Card<QuestionRequest> => isQuestion(card.request)
 
 const PREVIEW = 2800
-const escape = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-export function details({ tool, input }) {
-  if (tool === 'Bash') return input.command
+export function details({ tool, input }: ToolRequest) {
+  if (tool === 'Bash' && input.command) return input.command
   if (tool === 'Write') return `${input.file_path}\n\n${input.content}`
   if (tool === 'Edit') {
     const scope = input.replace_all ? ' (every match)' : ''
@@ -14,9 +28,9 @@ export function details({ tool, input }) {
   return JSON.stringify(input, null, 2)
 }
 
-export const isLong = request => request.tool !== 'AskUserQuestion' && details(request).length > PREVIEW
+export const isLong = (request: ToolRequest) => details(request).length > PREVIEW
 
-function questionBody({ request, step, answers }) {
+function questionBody({ request, step, answers }: Card<QuestionRequest>) {
   const { questions } = request.input
   const done = questions.slice(0, step).map(({ question }) => `${escape(question)}\n→ <b>${escape(answers[question])}</b>`)
   const current = questions[step]
@@ -25,7 +39,7 @@ function questionBody({ request, step, answers }) {
   return [...done, `<b>${escape(current.question)}</b>\n${options.join('\n')}`, 'Tap an option, or send your own answer.'].join('\n\n')
 }
 
-function permissionBody({ request, comment, outcome }) {
+function permissionBody({ request, comment, outcome }: Card) {
   const text = details(request)
   return [
     request.tool === 'Bash' && request.input.description && escape(request.input.description),
@@ -35,9 +49,9 @@ function permissionBody({ request, comment, outcome }) {
   ].filter(Boolean).join('\n\n')
 }
 
-function keyboard({ request, step, picked }) {
-  const button = (text, action) => ({ text, callback_data: `${request.id}:${action}` })
-  if (request.tool !== 'AskUserQuestion') return [[button('❌ Deny', 'deny'), button('✅ Approve', 'allow')]]
+function keyboard({ request, step, picked }: Card) {
+  const button = (text: string, action: string) => ({ text, callback_data: `${request.id}:${action}` })
+  if (!isQuestion(request)) return [[button('❌ Deny', 'deny'), button('✅ Approve', 'allow')]]
   const { options, multiSelect } = request.input.questions[step]
   const rows = options.map(({ label }, index) => [
     button(`${multiSelect ? (picked.has(index) ? '☑️ ' : '⬜️ ') : ''}${label}`, `pick.${step}.${index}`),
@@ -46,13 +60,12 @@ function keyboard({ request, step, picked }) {
   return [...rows, [button('Skip', 'deny')]]
 }
 
-export function render(card) {
+export function render(card: Card) {
   const { request, outcome } = card
-  const asking = request.tool === 'AskUserQuestion'
-  const title = asking ? 'Claude has a question' : request.tool === 'ExitPlanMode' ? 'Approve this plan?' : `Allow ${request.tool}?`
+  const title = isQuestion(request) ? 'Claude has a question' : request.tool === 'ExitPlanMode' ? 'Approve this plan?' : `Allow ${request.tool}?`
   const parts = [
     `<b>${escape(basename(request.cwd))}: ${escape(title)}</b>\n<code>${escape(request.cwd)}</code>`,
-    asking ? questionBody(card) : permissionBody(card),
+    isQuestionCard(card) ? questionBody(card) : permissionBody(card),
     outcome && `<b>${outcome}</b>`,
   ]
   return {

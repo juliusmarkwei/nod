@@ -5,10 +5,17 @@
   "type": "module",
   "description": "Approve Claude Code prompts from Telegram",
   "license": "MIT",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
-    "setup": "node scripts/setup.mjs",
-    "remove": "node scripts/setup.mjs --remove",
-    "test": "node --test"
+    "setup": "node --experimental-strip-types scripts/setup.ts",
+    "remove": "node --experimental-strip-types scripts/setup.ts --remove",
+    "typecheck": "tsc",
+    "test": "tsc && node --experimental-strip-types --test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2"
   }
 }
