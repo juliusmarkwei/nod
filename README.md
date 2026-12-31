@@ -34,19 +34,19 @@ If you don't answer, nothing is approved. If Nod isn't running, Claude Code work
 
 ## Install
 
-You need a Mac, [Node.js](https://nodejs.org) 22 or newer, Claude Code and a Telegram account.
+You need a Mac, [Node.js](https://nodejs.org) 22.18 or newer, Claude Code and a Telegram account.
 
 **1. Create a bot.** In Telegram, message [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name. It gives you a token. Keep it private.
 
 **2. Run this in your terminal:**
 
 ```sh
-git clone https://github.com/juliusmarkwei/nod.git ~/.nod && node ~/.nod/scripts/setup.mjs
+git clone https://github.com/juliusmarkwei/nod.git ~/.nod && node ~/.nod/scripts/setup.ts
 ```
 
 **3. Paste the token**, then open the link it prints and tap **Start**.
 
-That's it. There are no packages to install.
+That's it. There are no packages to install and nothing to build. If you see `Unknown file extension ".ts"`, update Node.js.
 
 ### Try it
 
@@ -81,7 +81,7 @@ git -C ~/.nod pull && launchctl kickstart -k gui/$(id -u)/local.nod
 tail ~/.nod/data/nod.log
 
 # Remove the hooks, the service and the saved token
-node ~/.nod/scripts/setup.mjs --remove
+node ~/.nod/scripts/setup.ts --remove
 ```
 
 Run setup again to pair a different Telegram account, or if you move the folder or change your Node.js version. You'll need the bot token.
@@ -90,7 +90,7 @@ Run setup again to pair a different Telegram account, or if you move the folder 
 
 Claude Code [hooks](https://code.claude.com/docs/en/hooks) send each permission request to a small server on your Mac and wait for the reply. The server passes the request to your bot, picks up your answer and hands it back to Claude Code.
 
-Run the tests with `node --test`.
+It is written in TypeScript, which Node.js runs directly. To work on it, run `pnpm install`, then `pnpm test` to check types and run the tests.
 
 ## License
 
