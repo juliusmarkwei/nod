@@ -1,0 +1,14 @@
+{
+  "name": "nod",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Approve Claude Code prompts from Telegram",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "remove": "node scripts/setup.mjs --remove",
+    "test": "node --test"
+  }
+}
