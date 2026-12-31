@@ -3,11 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createBot } from '../bot.mjs'
-import { createRequests } from '../requests.mjs'
-import { openState } from '../state.mjs'
-import { createTelegram } from '../telegram.mjs'
-import { fakeTelegram } from './fake-telegram.mjs'
+import { createBot } from '../bot.ts'
+import { createRequests } from '../requests.ts'
+import { openState } from '../state.ts'
+import { createTelegram } from '../telegram.ts'
+import type { HookReply } from '../types.ts'
+import { fakeTelegram } from './fake-telegram.ts'
 
 test('a dead connection delays an answer by seconds, not a minute', async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'nod-'))
@@ -20,11 +21,11 @@ test('a dead connection delays an answer by seconds, not a minute', async t => {
   telegram.stallNextPoll()
   bot.run()
   const started = Date.now()
-  const answered = new Promise(resolve => {
+  const answered = new Promise<HookReply>(resolve => {
     const event = { session_id: 's', cwd: '/x/shop', tool_name: 'Bash', tool_input: { command: 'ls' } }
     bot.send(requests.add(event, resolve))
   })
   telegram.tap(await telegram.find(({ method }) => method === 'sendMessage'), 'Approve')
-  assert.equal((await answered).hookSpecificOutput.decision.behavior, 'allow')
+  assert.equal((await answered).hookSpecificOutput?.decision?.behavior, 'allow')
   assert.ok(Date.now() - started < 16000)
 })

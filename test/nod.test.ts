@@ -2,16 +2,19 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import type { TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { editHooks, nodHooks } from '../scripts/setup.mjs'
-import { createNod } from '../server.mjs'
-import { openState } from '../state.mjs'
-import { fakeTelegram } from './fake-telegram.mjs'
+import { editHooks, nodHooks } from '../scripts/setup.ts'
+import { createNod } from '../server.ts'
+import { openState } from '../state.ts'
+import type { HookReply, Question } from '../types.ts'
+import { fakeTelegram } from './fake-telegram.ts'
 
-async function start(t, chatId = 7) {
+async function start(t: TestContext, chatId: number | null = 7) {
   const dataDir = mkdtempSync(join(tmpdir(), 'nod-'))
   const state = openState(dataDir)
   state.save({ token: '1:x', chatId })
@@ -27,20 +30,23 @@ async function start(t, chatId = 7) {
     telegram.close()
     rmSync(dataDir, { recursive: true })
   })
-  const hook = async (path, body, signal) => {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+  const hook = async (path: string, body: object, signal?: AbortSignal) => {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
       method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
     })
-    return response.json()
+    return (await response.json()) as HookReply & { code?: string }
   }
-  const card = text => telegram.find(({ method, params }) => method === 'sendMessage' && params.text.includes(text))
-  const edited = text => telegram.find(({ method, params }) => method === 'editMessageText' && params.text.includes(text))
+  const card = (text: string) => telegram.find(({ method, params }) => method === 'sendMessage' && params.text.includes(text))
+  const edited = (text: string) => telegram.find(({ method, params }) => method === 'editMessageText' && params.text.includes(text))
   return { hook, telegram, state, card, edited }
 }
 
 const bash = { session_id: 's', cwd: '/x/shop', tool_name: 'Bash', tool_input: { command: 'cat <a> && ls' } }
-const ask = questions => ({ ...bash, tool_name: 'AskUserQuestion', tool_input: { questions } })
-const decision = result => result.hookSpecificOutput.decision
+const ask = (questions: Question[]) => ({ ...bash, tool_name: 'AskUserQuestion', tool_input: { questions } })
+const decision = ({ hookSpecificOutput }: HookReply) => {
+  assert.ok(hookSpecificOutput?.decision)
+  return hookSpecificOutput.decision
+}
 
 test('approves, with a comment passed on after the tool runs', async t => {
   const { hook, telegram, card, edited } = await start(t)
@@ -53,7 +59,7 @@ test('approves, with a comment passed on after the tool runs', async t => {
   assert.deepEqual(decision(await held), { behavior: 'allow' })
   assert.deepEqual((await edited('Approved')).params.reply_markup.inline_keyboard, [])
   const after = await hook('/finished', { ...bash, hook_event_name: 'PostToolUse' })
-  assert.match(after.hookSpecificOutput.additionalContext, /then run tests/)
+  assert.match(after.hookSpecificOutput?.additionalContext ?? '', /then run tests/)
 })
 
 test('denies with a comment', async t => {
@@ -63,8 +69,9 @@ test('denies with a comment', async t => {
   telegram.text('use pnpm', { replyTo: message.messageId })
   await edited('use pnpm')
   telegram.tap(message, 'Deny')
-  assert.equal(decision(await held).behavior, 'deny')
-  assert.match(decision(await held).message, /use pnpm/)
+  const denied = decision(await held)
+  assert.ok(denied.behavior === 'deny')
+  assert.match(denied.message, /use pnpm/)
 })
 
 test('steps through single, multiple-choice and typed answers', async t => {
@@ -83,7 +90,9 @@ test('steps through single, multiple-choice and typed answers', async t => {
   telegram.tap(second, 'Done')
   await edited('Typed?')
   telegram.text('Teal')
-  assert.deepEqual(decision(await held).updatedInput, {
+  const allowed = decision(await held)
+  assert.ok(allowed.behavior === 'allow')
+  assert.deepEqual(allowed.updatedInput, {
     ...event.tool_input, answers: { 'One?': 'Blue', 'Many?': 'Red, Green', 'Typed?': 'Teal' },
   })
   await edited('Answered')
@@ -144,31 +153,31 @@ test('sends the full text as a file when it is too long to show', async t => {
   hook('/permission', { ...bash, tool_input: { command: `${'x'.repeat(5000)}END` } }).catch(() => {})
   const message = await card('Cut short here')
   assert.ok(message.params.text.length < 4096)
-  assert.match(telegram.calls.find(({ method }) => method === 'sendDocument').params.raw, /xEND/)
+  assert.match(telegram.calls.find(({ method }) => method === 'sendDocument')?.params.raw ?? '', /xEND/)
 })
 
 test('installing twice adds one hook, and removing restores the settings', () => {
   const before = { model: 'opus', hooks: { PostToolUse: [{ hooks: [{ type: 'command', command: 'x' }] }] } }
   const installed = editHooks(editHooks(before, true), true)
-  assert.equal(installed.hooks.PostToolUse.length, 2)
-  assert.deepEqual(installed.hooks.PermissionRequest, [{ hooks: [nodHooks.PermissionRequest] }])
+  assert.equal(installed.hooks?.PostToolUse.length, 2)
+  assert.deepEqual(installed.hooks?.PermissionRequest, [{ hooks: [nodHooks.PermissionRequest] }])
   assert.deepEqual(editHooks(installed, false), before)
 })
 
 test('creates missing settings, and keeps symlinks and file permissions', t => {
   const dir = mkdtempSync(join(tmpdir(), 'nod-'))
   t.after(() => rmSync(dir, { recursive: true }))
-  const setup = new URL('../scripts/setup.mjs', import.meta.url).href
-  const write = (file, install) => execFileSync(
+  const setup = new URL('../scripts/setup.ts', import.meta.url).href
+  const write = (file: string, install: boolean) => execFileSync(
     process.execPath,
-    ['--input-type=module', '-e', `import { writeSettings } from ${JSON.stringify(setup)}; writeSettings(${install})`],
+    [...process.execArgv.filter(flag => flag !== '--test'), '--input-type=module', '-e', `import { writeSettings } from ${JSON.stringify(setup)}; writeSettings(${install})`],
     { env: { ...process.env, NOD_SETTINGS: file } },
   )
   const fresh = join(dir, 'new/settings.json')
   write(fresh, false)
   assert.equal(existsSync(fresh), false)
   write(fresh, true)
-  assert.ok(JSON.parse(readFileSync(fresh)).hooks.PermissionRequest)
+  assert.ok(JSON.parse(readFileSync(fresh, 'utf8')).hooks.PermissionRequest)
   const real = join(dir, 'dotfiles.json')
   const link = join(dir, 'settings.json')
   writeFileSync(real, '{"model":"opus"}', { mode: 0o600 })
@@ -177,5 +186,5 @@ test('creates missing settings, and keeps symlinks and file permissions', t => {
   assert.ok(lstatSync(link).isSymbolicLink())
   assert.equal(statSync(real).mode & 0o777, 0o600)
   write(link, false)
-  assert.deepEqual(JSON.parse(readFileSync(real)), { model: 'opus', hooks: {} })
+  assert.deepEqual(JSON.parse(readFileSync(real, 'utf8')), { model: 'opus', hooks: {} })
 })
